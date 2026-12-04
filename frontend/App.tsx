@@ -23,17 +23,14 @@ import { HomeScreen, YC_EDITOR_URL } from './components/HomeScreen';
 import { Guides } from './components/Guides';
 import { MediaEditor, EditorRequest, EditorMode } from './components/MediaEditor';
 import { PodcastStudio } from './components/PodcastStudio';
-import { MusicServices } from './components/MusicServices';
-import { WebSearch } from './components/WebSearch';
 import { Comments } from './components/Comments';
 import { CommunityChat } from './components/CommunityChat';
 import { SecurityPrivacy } from './components/SecurityPrivacy';
-import { AgentPanel } from './components/AgentPanel';
 
 import { 
   FolderGit2, Disc, FileText, Code2, Image as ImgIcon, Box, 
   Archive, Wrench, X, Plus, Kanban, ClipboardList, Upload, Home, BookOpen,
-  Sparkles, Mic, Search, Bot, MessageSquare, MessagesSquare, ShieldCheck
+  Sparkles, Mic, MessageSquare, MessagesSquare, ShieldCheck
 } from 'lucide-react';
 
 // Navegación agrupada por tarea, con nombres cortos y claros.
@@ -46,7 +43,6 @@ const NAV_GROUPS: {
     label: 'Inicio',
     items: [
       { id: 'inicio', label: 'Inicio', icon: <Home className="w-4 h-4" /> },
-      { id: 'buscar', label: 'Buscar', icon: <Search className="w-4 h-4" /> },
       { id: 'comments', label: 'Comentarios', icon: <MessageSquare className="w-4 h-4" /> },
       { id: 'chat', label: 'Chat comunidad', icon: <MessagesSquare className="w-4 h-4" /> },
       { id: 'seguridad', label: 'Seguridad', icon: <ShieldCheck className="w-4 h-4" /> },
@@ -58,7 +54,6 @@ const NAV_GROUPS: {
     items: [
       { id: 'media', label: 'Reproductor', icon: <Disc className="w-4 h-4" /> },
       { id: 'podcast', label: 'Podcast', icon: <Mic className="w-4 h-4" /> },
-      { id: 'music', label: 'Música online', icon: <Music className="w-4 h-4" /> },
       { id: 'images', label: 'Imágenes', icon: <ImgIcon className="w-4 h-4" /> },
     ],
   },
@@ -93,7 +88,6 @@ export default function App() {
   const [openTabs, setOpenTabs] = useState<TabItem[]>([]);
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
   const [uploadStatus, setUploadStatus] = useState<UploadStatus>({ kind: 'idle', message: '' });
-  const [agentOpen, setAgentOpen] = useState(false);
   const [editorRequest, setEditorRequest] = useState<EditorRequest | null>(null);
   const globalFileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -356,9 +350,6 @@ export default function App() {
           <div className="text-[10px] text-slate-500">
             {files.length} archivos • {projects.length} proyectos activos
           </div>
-          <div className="text-[10px] text-gold-300/80 mt-1.5">
-            Consejo: toca el botón dorado del asistente (abajo a la derecha) si no sabes por dónde empezar.
-          </div>
         </div>
       </aside>
 
@@ -475,9 +466,6 @@ export default function App() {
 
           {activeModule === 'guides' && <Guides />}
 
-          {activeModule === 'buscar' && (
-            <WebSearch files={files} onOpenFile={handleOpenFile} />
-          )}
 
           {activeModule === 'comments' && <Comments />}
 
@@ -504,7 +492,6 @@ export default function App() {
             />
           )}
 
-          {activeModule === 'music' && <MusicServices />}
 
           {activeModule === 'files' && (
             <FileManager
@@ -727,24 +714,6 @@ export default function App() {
         </button>
       </nav>
 
-      {/* Asistente YC: botón flotante + panel */}
-      {!agentOpen && (
-        <button
-          onClick={() => setAgentOpen(true)}
-          className="fixed z-40 bottom-20 right-3 md:bottom-6 md:right-6 w-12 h-12 rounded-full bg-gold-500 text-obsidian-950 flex items-center justify-center shadow-[0_0_25px_rgba(212,175,55,0.5)] hover:bg-gold-400 transition"
-          title="Asistente YC: te guía y te lleva a cada herramienta"
-        >
-          <Bot className="w-6 h-6" />
-        </button>
-      )}
-      <AgentPanel
-        open={agentOpen}
-        onClose={() => setAgentOpen(false)}
-        activeFile={activeFile}
-        onNavigate={setActiveModule}
-        onOpenEditor={handleOpenEditor}
-        onImportClick={() => globalFileInputRef.current?.click()}
-      />
     </div>
   );
 }
