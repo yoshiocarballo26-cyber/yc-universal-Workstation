@@ -2,13 +2,19 @@ import React, { useState, useRef, useEffect } from 'react';
 import { WorkstationFile, PlaylistItem, SubtitleCue } from '../types';
 import { 
   Play, Pause, Volume2, VolumeX, FastForward, Rewind, Music, Radio, 
-  Sliders, ListMusic, Subtitles, Upload, ArrowUp, ArrowDown, Trash2, Plus, FileText, Check
+  Sliders, ListMusic, Subtitles, Upload, ArrowUp, ArrowDown, Trash2, Plus, FileText, Check, X, Maximize2, Video
 } from 'lucide-react';
 
 interface MediaPlayerProps {
   file: WorkstationFile;
   allMediaFiles?: WorkstationFile[];
   onSelectTrack?: (file: WorkstationFile) => void;
+  /** Barra compacta del reproductor persistente (suena en otros módulos). */
+  compact?: boolean;
+  /** Abrir el reproductor completo (módulo Reproductor). */
+  onOpenFull?: () => void;
+  /** Detener la pista y cerrar el reproductor persistente. */
+  onClose?: () => void;
 }
 
 // SRT and WebVTT Parser
@@ -88,7 +94,10 @@ export function parseSubtitles(rawText: string): SubtitleCue[] {
 export const MediaPlayer: React.FC<MediaPlayerProps> = ({ 
   file, 
   allMediaFiles = [], 
-  onSelectTrack 
+  onSelectTrack,
+  compact = false,
+  onOpenFull,
+  onClose
 }) => {
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [currentTime, setCurrentTime] = useState<number>(0);
@@ -126,6 +135,20 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   const srtInputRef = useRef<HTMLInputElement | null>(null);
 
   const isVideo = file.type === 'video';
+
+  // Origen del medio: http, data: (de antes) o blob: (URL de objeto de un
+  // archivo importado, que vive en IndexedDB; ver services/fileService.ts).
+  const mediaSrc =
+    file.content?.startsWith('http') ||
+    file.content?.startsWith('data:') ||
+    file.content?.startsWith('blob:')
+      ? file.content
+      : undefined;
+  const hasMediaSrc = !!mediaSrc;
+  // La caja del video se muestra solo en modo completo, pestaña Reproductor;
+  // en los demás casos queda oculta PERO montada, para que el video no se
+  // corte al cambiar de pestaña o de módulo.
+  const showVideoDisplay = !compact && isVideo && activeTab === 'player';
 
   // Sincronizar subtítulo activo según currentTime
   useEffect(() => {
@@ -301,9 +324,103 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   };
 
   return (
-    <div className="flex flex-col h-full bg-obsidian-950 text-slate-100 p-6 overflow-y-auto font-sans">
+    <div className={compact ? 'w-full bg-obsidian-900/95 backdrop-blur border-t border-gold-500/30 text-slate-100 font-sans' : 'flex flex-col h-full bg-obsidian-950 text-slate-100 p-6 overflow-y-auto font-sans'}>
+      {/* Video persistente: este <video> es siempre el mismo elemento, en la
+          misma posición del árbol, y NUNCA se desmonta mientras el
+          componente vive. En modo compacto o en otra pestaña queda oculto
+          (display:none) pero sigue reproduciendo: así la música y el video
+          no se cortan al navegar entre módulos. */}
+      {isVideo && (
+        <div className={showVideoDisplay ? 'relative rounded-2xl bg-gradient-to-b from-obsidian-900 to-obsidian-950 border border-gold-500/20 shadow-2xl p-6 flex flex-col items-center justify-center min-h-[340px] overflow-hidden group max-w-4xl mx-auto w-full order-2 mb-6' : 'hidden'}>
+          <div className="w-full h-full flex items-center justify-center bg-black/70 rounded-xl relative overflow-hidden min-h-[300px]">
+            <video
+              ref={videoRef}
+              className="w-full max-h-[380px] rounded-lg"
+              src={mediaSrc}
+              onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 180)}
+              onError={() => setVideoError('No se pudo reproducir este video en el navegador. Prueba con MP4 o WebM.')}
+            />
+
+            {videoError && (
+              <div className="absolute top-4 left-4 right-4 bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs font-mono px-3 py-2 rounded-xl z-30">
+                {videoError}
+              </div>
+            )}
+
+            {!hasMediaSrc && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center text-center p-6 bg-obsidian-900/90 backdrop-blur-sm">
+                <Radio className="w-16 h-16 text-gold-400 mb-3 animate-pulse" />
+                <p className="text-sm font-semibold text-white">Canal de Video Digital</p>
+                <p className="text-xs text-slate-400 mt-1 max-w-md">
+                  Suba un archivo MP4/WebM desde el explorador para reproducción nativa directa.
+                </p>
+              </div>
+            )}
+
+            {/* Subtitles Overlay Banner */}
+            {subtitlesEnabled && activeSubtitleText && (
+              <div className="absolute bottom-6 left-0 right-0 flex justify-center px-4 pointer-events-none z-20">
+                <div className="bg-black/85 backdrop-blur-md text-amber-200 border border-gold-500/40 px-5 py-2 rounded-xl text-center text-sm md:text-base font-semibold shadow-[0_4px_20px_rgba(0,0,0,0.8)] max-w-xl animate-fade-in">
+                  {activeSubtitleText}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {compact ? (
+        /* Barra compacta del reproductor persistente */
+        <div className="flex items-center gap-2.5 px-3 py-2.5">
+          <button
+            onClick={togglePlay}
+            className="shrink-0 p-2.5 rounded-full bg-gradient-to-r from-gold-500 to-gold-400 text-obsidian-950 shadow-[0_0_15px_rgba(212,175,55,0.35)] hover:scale-105 active:scale-95 transition-all"
+            title={isPlaying ? 'Pausar' : 'Reproducir'}
+          >
+            {isPlaying ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current ml-0.5" />}
+          </button>
+          <div className="flex-1 min-w-0">
+            <p className="text-xs font-semibold text-white truncate flex items-center gap-1.5">
+              {isVideo ? <Video className="w-3.5 h-3.5 text-gold-400 shrink-0" /> : <Music className="w-3.5 h-3.5 text-gold-400 shrink-0" />}
+              {file.name}
+            </p>
+            <div className="flex items-center gap-2 mt-0.5">
+              <span className="text-[10px] font-mono text-slate-400 shrink-0">{formatTime(currentTime)}</span>
+              <input
+                type="range"
+                min="0"
+                max={duration}
+                value={currentTime}
+                onChange={handleSeek}
+                className="flex-1 h-1 bg-obsidian-750 rounded-lg appearance-none cursor-pointer accent-gold-400 min-w-0"
+                aria-label="Progreso de la pista"
+              />
+              <span className="text-[10px] font-mono text-slate-400 shrink-0">{formatTime(duration)}</span>
+            </div>
+          </div>
+          {onOpenFull && (
+            <button
+              onClick={onOpenFull}
+              className="shrink-0 p-2 rounded-lg bg-obsidian-800 text-gold-300 hover:text-white border border-obsidian-700 transition"
+              title="Abrir reproductor completo"
+            >
+              <Maximize2 className="w-4 h-4" />
+            </button>
+          )}
+          {onClose && (
+            <button
+              onClick={onClose}
+              className="shrink-0 p-2 rounded-lg text-slate-400 hover:text-rose-400 transition"
+              title="Detener y cerrar el reproductor"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      ) : (
+      <>
       {/* Top Header */}
-      <div className="flex flex-wrap items-center justify-between pb-4 border-b border-obsidian-800 mb-6 gap-3">
+      <div className="flex flex-wrap items-center justify-between pb-4 border-b border-obsidian-800 mb-6 gap-3 order-1">
         <div className="flex items-center space-x-3">
           <div className="p-3 bg-gold-500/10 border border-gold-500/30 rounded-xl text-gold-400">
             <Radio className="w-6 h-6 animate-pulse" />
@@ -367,46 +484,12 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
       </div>
 
       {activeTab === 'player' && (
-        <div className="flex-1 flex flex-col justify-between max-w-4xl mx-auto w-full">
-          {/* Visual Display Screen */}
-          <div className="relative rounded-2xl bg-gradient-to-b from-obsidian-900 to-obsidian-950 border border-gold-500/20 shadow-2xl p-6 flex flex-col items-center justify-center min-h-[340px] overflow-hidden group">
-            {isVideo ? (
-              <div className="w-full h-full flex items-center justify-center bg-black/70 rounded-xl relative overflow-hidden min-h-[300px]">
-                <video
-                  ref={videoRef}
-                  className="w-full max-h-[380px] rounded-lg"
-                  src={file.content?.startsWith('http') || file.content?.startsWith('data:') ? file.content : undefined}
-                  onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 180)}
-                  onError={() => setVideoError('No se pudo reproducir este video en el navegador. Prueba con MP4 o WebM.')}
-                />
-
-                {videoError && (
-                  <div className="absolute top-4 left-4 right-4 bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs font-mono px-3 py-2 rounded-xl z-30">
-                    {videoError}
-                  </div>
-                )}
-
-                {!file.content?.startsWith('data:') && !file.content?.startsWith('http') && (
-                  <div className="absolute inset-0 flex flex-col items-center justify-center text-center p-6 bg-obsidian-900/90 backdrop-blur-sm">
-                    <Radio className="w-16 h-16 text-gold-400 mb-3 animate-pulse" />
-                    <p className="text-sm font-semibold text-white">Canal de Video Digital</p>
-                    <p className="text-xs text-slate-400 mt-1 max-w-md">
-                      Suba un archivo MP4/WebM desde el explorador para reproducción nativa directa.
-                    </p>
-                  </div>
-                )}
-
-                {/* Subtitles Overlay Banner */}
-                {subtitlesEnabled && activeSubtitleText && (
-                  <div className="absolute bottom-6 left-0 right-0 flex justify-center px-4 pointer-events-none z-20">
-                    <div className="bg-black/85 backdrop-blur-md text-amber-200 border border-gold-500/40 px-5 py-2 rounded-xl text-center text-sm md:text-base font-semibold shadow-[0_4px_20px_rgba(0,0,0,0.8)] max-w-xl animate-fade-in">
-                      {activeSubtitleText}
-                    </div>
-                  </div>
-                )}
-              </div>
-            ) : (
-              /* Audio Visualizer Waves with Subtitles Display */
+        <div className="flex-1 flex flex-col justify-between max-w-4xl mx-auto w-full order-3">
+          {/* Visual Display Screen: en video, la caja vive arriba (video
+              persistente); aquí solo queda el visualizador de audio. */}
+          {!isVideo && (
+            <div className="relative rounded-2xl bg-gradient-to-b from-obsidian-900 to-obsidian-950 border border-gold-500/20 shadow-2xl p-6 flex flex-col items-center justify-center min-h-[340px] overflow-hidden group">
+              {/* Audio Visualizer Waves with Subtitles Display */}
               <div className="flex flex-col items-center justify-center w-full relative">
                 <div className="relative flex items-center justify-center w-36 h-36 rounded-full bg-obsidian-850 border border-gold-500/30 shadow-[0_0_50px_rgba(212,175,55,0.15)] mb-6">
                   <Music className={`w-14 h-14 text-gold-400 transition-transform ${isPlaying ? 'scale-110' : 'scale-100'}`} />
@@ -436,8 +519,8 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
                   ))}
                 </div>
               </div>
-            )}
-          </div>
+            </div>
+          )}
 
           {/* Controls Bar */}
           <div className="mt-6 bg-obsidian-900/90 border border-obsidian-800 rounded-2xl p-6 backdrop-blur-md">
@@ -540,7 +623,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
 
       {/* Playlist Management Tab */}
       {activeTab === 'playlist' && (
-        <div className="bg-obsidian-900 border border-obsidian-800 rounded-2xl p-6 max-w-3xl mx-auto w-full shadow-2xl">
+        <div className="bg-obsidian-900 border border-obsidian-800 rounded-2xl p-6 max-w-3xl mx-auto w-full shadow-2xl order-3">
           <div className="flex items-center justify-between pb-4 border-b border-obsidian-800 mb-4">
             <div>
               <h3 className="text-base font-bold text-white flex items-center gap-2">
@@ -619,7 +702,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
 
       {/* Subtitles Manager Tab */}
       {activeTab === 'subtitles' && (
-        <div className="bg-obsidian-900 border border-obsidian-800 rounded-2xl p-6 max-w-3xl mx-auto w-full shadow-2xl">
+        <div className="bg-obsidian-900 border border-obsidian-800 rounded-2xl p-6 max-w-3xl mx-auto w-full shadow-2xl order-3">
           <div className="flex flex-wrap items-center justify-between pb-4 border-b border-obsidian-800 mb-6 gap-3">
             <div>
               <h3 className="text-base font-bold text-white flex items-center gap-2">
@@ -684,7 +767,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
       )}
 
       {activeTab === 'equalizer' && (
-        <div className="bg-obsidian-900 border border-obsidian-800 rounded-2xl p-8 max-w-2xl mx-auto w-full">
+        <div className="bg-obsidian-900 border border-obsidian-800 rounded-2xl p-8 max-w-2xl mx-auto w-full order-3">
           <div className="flex items-center space-x-3 mb-6">
             <Sliders className="w-6 h-6 text-gold-400" />
             <div>
@@ -728,7 +811,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
       )}
 
       {activeTab === 'metadata' && (
-        <div className="bg-obsidian-900 border border-obsidian-800 rounded-2xl p-6 max-w-2xl mx-auto w-full font-mono text-xs">
+        <div className="bg-obsidian-900 border border-obsidian-800 rounded-2xl p-6 max-w-2xl mx-auto w-full font-mono text-xs order-3">
           <h3 className="text-sm font-bold text-gold-400 mb-4 uppercase tracking-wider">Metadatos del Flujo Multimedia</h3>
           <div className="divide-y divide-obsidian-800">
             <div className="py-2.5 flex justify-between">
@@ -753,6 +836,8 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
             </div>
           </div>
         </div>
+      )}
+      </>
       )}
     </div>
   );

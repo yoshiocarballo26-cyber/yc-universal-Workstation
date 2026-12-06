@@ -3,7 +3,7 @@ import { WorkstationFile, ModuleCategory } from '../types';
 import {
   Upload, Play, FolderGit2, Disc, FileText, Code2, Image as ImgIcon,
   Box, Archive, Kanban, ClipboardList, Wrench, BookOpen, ExternalLink,
-  Music, Sparkles, Mic, Search, MessageSquare, MessagesSquare, ShieldCheck
+  Music, Sparkles, Mic, MessageSquare, MessagesSquare, ShieldCheck
 } from 'lucide-react';
 import { AdSlot } from './AdSlot';
 
@@ -43,7 +43,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       items: [
         { id: 'media', label: 'Reproductor', hint: 'Música y video', icon: <Disc className="w-5 h-5" /> },
         { id: 'podcast', label: 'Podcast', hint: 'Escuchar y grabar episodios', icon: <Mic className="w-5 h-5" /> },
-        { id: 'music', label: 'Música online', hint: 'Spotify y Amazon Music', icon: <Music className="w-5 h-5" /> },
         { id: 'images', label: 'Imágenes', hint: 'Ver y convertir', icon: <ImgIcon className="w-5 h-5" /> },
       ],
     },
@@ -59,7 +58,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     {
       title: 'Organizar',
       items: [
-        { id: 'buscar', label: 'Buscar', hint: 'En tu biblioteca y en la web', icon: <Search className="w-5 h-5" /> },
         { id: 'comments', label: 'Comentarios', hint: 'Opiniones sobre la app', icon: <MessageSquare className="w-5 h-5" /> },
         { id: 'chat', label: 'Chat comunidad', hint: 'Sala general', icon: <MessagesSquare className="w-5 h-5" /> },
         { id: 'seguridad', label: 'Seguridad', hint: 'Privacidad y reglas', icon: <ShieldCheck className="w-5 h-5" /> },
@@ -79,7 +77,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         {/* Encabezado */}
         <div className="text-center pt-2 md:pt-4">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-gold-500/10 border border-gold-500/30 text-gold-300 text-[11px] font-mono font-bold tracking-widest">
-            <span>YC 🪐</span>
+            <img src="./logo-yc.png" alt="YC" className="h-5 w-auto" />
             <span className="text-slate-500">•</span>
             <span>LOCAL</span>
           </div>

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   WorkstationFile, TabItem, ModuleCategory, FileTypeCategory, ProjectItem, ClipboardItem 
 } from './types';
@@ -6,9 +6,12 @@ import {
   COMPATIBILITY_MATRIX, INITIAL_FILES 
 } from './constants';
 import { 
-  getStoredFiles, saveStoredFiles, detectFileType, getStoredProjects, 
-  saveStoredProjects, getStoredClipboard, saveStoredClipboard 
+  getStoredProjects,
+  saveStoredProjects, getStoredClipboard, saveStoredClipboard,
+  loadStoredFiles, saveStoredFiles, detectFileType, importFileAsWorkstationFile
 } from './services/fileService';
+import { deleteFileBlob } from './services/blobStore';
+import { MEMBERSHIP_PLANS, PAYPAL_EXCLUSIVE_BENEFIT, isMembershipActive } from './services/membership';
 import { FileManager } from './components/FileManager';
 import { MediaPlayer } from './components/MediaPlayer';
 import { DocumentViewer } from './components/DocumentViewer';
@@ -30,7 +33,7 @@ import { SecurityPrivacy } from './components/SecurityPrivacy';
 import { 
   FolderGit2, Disc, FileText, Code2, Image as ImgIcon, Box, 
   Archive, Wrench, X, Plus, Kanban, ClipboardList, Upload, Home, BookOpen,
-  Sparkles, Mic, MessageSquare, MessagesSquare, ShieldCheck
+  Sparkles, Mic, MessageSquare, MessagesSquare, ShieldCheck, Download, Lock, FolderUp
 } from 'lucide-react';
 
 // Navegación agrupada por tarea, con nombres cortos y claros.
@@ -80,6 +83,12 @@ const NAV_GROUPS: {
 
 type UploadStatus = { kind: 'idle' | 'loading' | 'success' | 'error'; message: string };
 
+// Tipos que acepta el importador global (lo que la Workstation sabe abrir).
+// No se restringe a un formato: es la lista amplia de audio, video, imagen,
+// documento, hoja de cálculo, código, modelo 3D y ZIP.
+const ACCEPT_FILES =
+  'audio/*,video/*,image/*,.pdf,.doc,.docx,.odt,.rtf,.epub,.csv,.tsv,.xls,.xlsx,.ods,.stl,.obj,.gltf,.glb,.ply,.zip,.tar,.gz,.7z,.bz2,.rar,.js,.ts,.jsx,.tsx,.json,.html,.css,.xml,.yaml,.yml,.md,.txt,.log,.sh,.py,.sql,.srt,.vtt';
+
 export default function App() {
   const [files, setFiles] = useState<WorkstationFile[]>([]);
   const [projects, setProjects] = useState<ProjectItem[]>([]);
@@ -89,7 +98,18 @@ export default function App() {
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
   const [uploadStatus, setUploadStatus] = useState<UploadStatus>({ kind: 'idle', message: '' });
   const [editorRequest, setEditorRequest] = useState<EditorRequest | null>(null);
-  const globalFileInputRef = useRef<HTMLInputElement | null>(null);
+  // Reproductor persistente: el archivo que suena aunque se cambie de módulo.
+  const [nowPlayingId, setNowPlayingId] = useState<string | null>(null);
+  const [showExportLock, setShowExportLock] = useState(false);
+  // Membresía: hoy siempre es false; la activación se conecta cuando
+  // Yoshio pase los enlaces de pago y defina cómo se verifica (ver services/membership.ts).
+  const isMember = isMembershipActive();
+
+  // Input de carpeta: webkitdirectory no existe como atributo JSX, se
+  // activa por ref cuando el input se monta.
+  const setFolderInputRef = (el: HTMLInputElement | null) => {
+    if (el) el.webkitdirectory = true;
+  };
 
   const handleOpenEditor = (file: WorkstationFile, mode: EditorMode) => {
     setEditorRequest({ file, mode });
@@ -98,8 +118,28 @@ export default function App() {
 
   // Initialize stored state
   useEffect(() => {
-    const loadedFiles = getStoredFiles();
-    setFiles(loadedFiles);
+    let cancelled = false;
+    // Archivos: carga asíncrona, porque los Blobs viven en IndexedDB
+    // y hay que rehidratarlos (ver services/fileService.ts).
+    loadStoredFiles().then((loadedFiles) => {
+      if (cancelled) return;
+      setFiles(loadedFiles);
+
+      // Open initial README tab
+      const readme = loadedFiles.find((f) => f.name.includes('BIENVENIDO'));
+      if (readme) {
+        setOpenTabs([
+          {
+            id: `tab-${readme.id}`,
+            fileId: readme.id,
+            title: readme.name,
+            category: readme.type,
+            extension: readme.extension
+          }
+        ]);
+        setActiveTabId(`tab-${readme.id}`);
+      }
+    });
 
     const loadedProjects = getStoredProjects();
     setProjects(loadedProjects);
@@ -107,23 +147,12 @@ export default function App() {
     const loadedClipboard = getStoredClipboard();
     setClipboardItems(loadedClipboard);
 
-    // Open initial README tab
-    const readme = loadedFiles.find((f) => f.name.includes('BIENVENIDO'));
-    if (readme) {
-      setOpenTabs([
-        {
-          id: `tab-${readme.id}`,
-          fileId: readme.id,
-          title: readme.name,
-          category: readme.type,
-          extension: readme.extension
-        }
-      ]);
-      setActiveTabId(`tab-${readme.id}`);
-    }
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  const handleOpenFile = (file: WorkstationFile) => {
+  const handleOpenFile = (file: WorkstationFile, opts?: { switchModule?: boolean }) => {
     const existing = openTabs.find((t) => t.fileId === file.id);
     if (existing) {
       setActiveTabId(existing.id);
@@ -139,7 +168,13 @@ export default function App() {
       setActiveTabId(newTab.id);
     }
 
-    // Switch view module to match file type
+    // Audio/video que se abre queda sonando en el reproductor persistente,
+    // aunque luego se cambie de módulo.
+    if (file.type === 'audio' || file.type === 'video') setNowPlayingId(file.id);
+
+    // Switch view module to match file type (salvo avance automático de
+    // pista, que no debe sacar al usuario del módulo donde está).
+    if (opts?.switchModule === false) return;
     if (file.type === 'audio' || file.type === 'video') setActiveModule('media');
     else if (file.type === 'document' || file.type === 'spreadsheet') setActiveModule('documents');
     else if (file.type === 'code') setActiveModule('code');
@@ -178,6 +213,11 @@ export default function App() {
   };
 
   const handleDeleteFile = (id: string) => {
+    const target = files.find((f) => f.id === id);
+    // Liberar la URL de objeto y el Blob guardado en IndexedDB.
+    if (target?.content?.startsWith('blob:')) URL.revokeObjectURL(target.content);
+    void deleteFileBlob(id);
+    if (nowPlayingId === id) setNowPlayingId(null);
     const nextFiles = files.filter((f) => f.id !== id);
     setFiles(nextFiles);
     saveStoredFiles(nextFiles);
@@ -190,63 +230,109 @@ export default function App() {
     saveStoredFiles(nextFiles);
   };
 
-  const handleUploadLocalFile = async (rawFile: File) => {
-    setUploadStatus({ kind: 'loading', message: `Importando «${rawFile.name}»…` });
-    try {
-      const { category, extension } = detectFileType(rawFile.name, rawFile.type);
-
-      let content = '';
-      if (category === 'code' || category === 'document' || category === 'spreadsheet' || extension === 'svg') {
-        content = await rawFile.text();
-      } else {
-        content = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onloadend = () => resolve(reader.result as string);
-          reader.onerror = () => reject(new Error('No se pudo leer el archivo.'));
-          reader.readAsDataURL(rawFile);
-        });
+  // Importación: varios archivos o una carpeta completa de una vez.
+  // Los binarios van a IndexedDB + URL de objeto en sesión (ver
+  // services/fileService.ts): ya no se guarda base64 en localStorage.
+  const handleUploadLocalFiles = async (
+    rawFiles: File[],
+    pathFor?: (file: File) => string
+  ) => {
+    if (rawFiles.length === 0) return;
+    setUploadStatus({
+      kind: 'loading',
+      message:
+        rawFiles.length === 1
+          ? `Importando «${rawFiles[0].name}»…`
+          : `Importando ${rawFiles.length} archivos…`,
+    });
+    const imported: WorkstationFile[] = [];
+    const failed: string[] = [];
+    for (const rawFile of rawFiles) {
+      try {
+        imported.push(await importFileAsWorkstationFile(rawFile, pathFor?.(rawFile)));
+      } catch (err) {
+        console.error('Error importing file', rawFile.name, err);
+        failed.push(rawFile.name);
       }
-
-      const newFile: WorkstationFile = {
-        id: `f-uploaded-${Date.now()}`,
-        name: rawFile.name,
-        path: `/Importados/${rawFile.name}`,
-        size: rawFile.size,
-        type: category,
-        extension: extension,
-        mimeType: rawFile.type || 'application/octet-stream',
-        lastModified: rawFile.lastModified || Date.now(),
-        content: content
-      };
-
-      const nextFiles = [newFile, ...files];
-      setFiles(nextFiles);
-      // Si el guardado falla (normalmente por límite de localStorage con
-      // archivos grandes), el archivo igual se abre solo para esta sesión.
-      const saved = saveStoredFiles(nextFiles);
-      if (!saved) {
-        setUploadStatus({
-          kind: 'error',
-          message: `«${rawFile.name}» se abrió solo para esta sesión: es demasiado grande para guardarse en este navegador. Descarga una copia fuera de la app.`,
-        });
-      } else {
-        setUploadStatus({ kind: 'success', message: `Archivo importado: ${rawFile.name}` });
-        window.setTimeout(() => setUploadStatus({ kind: 'idle', message: '' }), 5000);
-      }
-      handleOpenFile(newFile);
-    } catch (err) {
-      console.error('Error importing file', err);
+    }
+    if (imported.length === 0) {
       setUploadStatus({
         kind: 'error',
-        message: `No se pudo importar «${rawFile.name}». Inténtalo de nuevo.`,
+        message: `No se pudo importar ${failed.length === 1 ? `«${failed[0]}»` : `${failed.length} archivos`}. Inténtalo de nuevo.`,
       });
+      return;
     }
+    const nextFiles = [...imported, ...files];
+    setFiles(nextFiles);
+    // Si el guardado falla (límite de localStorage con textos grandes),
+    // los archivos igual se abren solo para esta sesión.
+    const saved = saveStoredFiles(nextFiles);
+    if (!saved) {
+      setUploadStatus({
+        kind: 'error',
+        message: `Se importaron ${imported.length} archivos solo para esta sesión: son demasiado grandes para guardarse en este navegador. Descarga una copia fuera de la app.`,
+      });
+    } else if (failed.length > 0) {
+      setUploadStatus({
+        kind: 'error',
+        message: `Se importaron ${imported.length} archivos; ${failed.length} no se pudieron importar (${failed.slice(0, 3).join(', ')}).`,
+      });
+    } else {
+      setUploadStatus({
+        kind: 'success',
+        message:
+          imported.length === 1
+            ? `Archivo importado: ${imported[0].name}`
+            : `Se importaron ${imported.length} archivos.`,
+      });
+      window.setTimeout(() => setUploadStatus({ kind: 'idle', message: '' }), 5000);
+    }
+    // Abrir el primer audio/video importado (o el primer archivo) para
+    // que el reproductor arranque si hay música o video en la tanda.
+    const firstToOpen =
+      imported.find((f) => f.type === 'audio' || f.type === 'video') ?? imported[0];
+    handleOpenFile(firstToOpen);
   };
 
+  // Un solo archivo (la usan Archivos e Inicio con su propio input).
+  const handleUploadLocalFile = (rawFile: File) => {
+    void handleUploadLocalFiles([rawFile]);
+  };
+
+  // Importador global del encabezado: acepta varios archivos a la vez.
+  // El <label> apunta directo al input: en celular abre el selector sin
+  // pasar por .click() de JavaScript (ese patrón falla en móvil).
   const handleGlobalImportChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      handleUploadLocalFile(e.target.files[0]);
-      e.target.value = '';
+    const list = e.target.files ? Array.from(e.target.files) : [];
+    if (list.length > 0) void handleUploadLocalFiles(list);
+    e.target.value = '';
+  };
+
+  // Subir una carpeta completa de una vez (webkitdirectory): cada archivo
+  // conserva su ruta relativa dentro de la carpeta.
+  const handleGlobalFolderChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const list = e.target.files ? Array.from(e.target.files) : [];
+    if (list.length > 0) {
+      void handleUploadLocalFiles(list, (f) => `/Importados/${f.webkitRelativePath || f.name}`);
+    }
+    e.target.value = '';
+  };
+
+  // Cerrar el reproductor persistente: al desmontarse se detiene la pista.
+  const handleStopPlayback = () => {
+    setNowPlayingId(null);
+  };
+
+  // Exportar va con candado: sin membresía activa muestra la pantalla de
+  // bloqueo con los planes. La exportación en sí se conecta cuando se
+  // defina qué se exporta y se active la membresía.
+  const handleExportClick = () => {
+    if (isMember) {
+      // TODO(membresía): aquí va la exportación real cuando se defina.
+      setUploadStatus({ kind: 'success', message: 'Exportar (miembro): función por definir.' });
+      window.setTimeout(() => setUploadStatus({ kind: 'idle', message: '' }), 5000);
+    } else {
+      setShowExportLock(true);
     }
   };
 
@@ -282,6 +368,14 @@ export default function App() {
 
   const activeTab = openTabs.find((t) => t.id === activeTabId);
   const activeFile = activeTab ? files.find((f) => f.id === activeTab.fileId) : null;
+
+  // Reproductor persistente: la pista que suena es la del archivo activo
+  // si es audio/video, o la última que se abrió si se cambió de módulo.
+  const mediaFiles = files.filter((f) => f.type === 'audio' || f.type === 'video');
+  const nowPlayingFile = nowPlayingId ? files.find((f) => f.id === nowPlayingId) ?? null : null;
+  const activeMediaFile =
+    activeFile && (activeFile.type === 'audio' || activeFile.type === 'video') ? activeFile : null;
+  const playerFile = activeMediaFile ?? nowPlayingFile;
 
   const renderNavButton = (item: { id: ModuleCategory; label: string; icon: React.ReactNode }) => {
     const isActive = activeModule === item.id;
@@ -359,6 +453,14 @@ export default function App() {
         <header className="h-12 bg-obsidian-900 border-b border-obsidian-800 flex items-center justify-between px-3 shrink-0 gap-2">
           {/* Mobile brand */}
           <div className="md:hidden flex items-center gap-2 shrink-0">
+            <img
+              src="./logo-yc.png"
+              alt="Logo YC"
+              className="h-7 w-7 object-contain"
+              onError={(e) => {
+                e.currentTarget.style.display = 'none';
+              }}
+            />
             <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-gold-400 to-gold-600 flex items-center justify-center shrink-0">
               <span className="font-bold text-obsidian-950 text-[11px]">YC</span>
             </div>
@@ -406,24 +508,52 @@ export default function App() {
             </button>
           </div>
 
-          {/* Global Import — siempre visible */}
+          {/* Global Import — siempre visible.
+              Los <label> apuntan directo a los inputs: en celular el toque
+              abre el selector sin pasar por .click() de JavaScript (ese
+              patrón falla en móvil). Los inputs no usan display:none. */}
           <input
+            id="yc-global-file-input"
             type="file"
-            ref={globalFileInputRef}
+            multiple
+            accept={ACCEPT_FILES}
             onChange={handleGlobalImportChange}
-            className="hidden"
+            className="sr-only"
           />
-          <button
-            onClick={() => globalFileInputRef.current?.click()}
-            className="shrink-0 px-3 py-1.5 text-xs font-bold bg-gold-500 text-obsidian-950 hover:bg-gold-400 rounded-xl flex items-center gap-1.5 transition"
-            title="Importar archivo desde tu dispositivo"
+          <input
+            id="yc-global-folder-input"
+            type="file"
+            ref={setFolderInputRef}
+            onChange={handleGlobalFolderChange}
+            className="sr-only"
+          />
+          <label
+            htmlFor="yc-global-file-input"
+            className="shrink-0 px-3 py-1.5 text-xs font-bold bg-gold-500 text-obsidian-950 hover:bg-gold-400 rounded-xl flex items-center gap-1.5 transition cursor-pointer"
+            title="Importar archivos desde tu dispositivo"
           >
             <Upload className="w-4 h-4" />
             <span className="hidden sm:inline">Importar</span>
-          </button>
+          </label>
+          <label
+            htmlFor="yc-global-folder-input"
+            className="shrink-0 px-3 py-1.5 text-xs font-bold bg-obsidian-800 text-gold-300 hover:text-gold-200 border border-gold-500/40 rounded-xl flex items-center gap-1.5 transition cursor-pointer"
+            title="Subir una carpeta completa de una vez"
+          >
+            <FolderUp className="w-4 h-4" />
+            <span className="hidden sm:inline">Carpeta</span>
+          </label>
 
           {/* Quick System Badge */}
           <div className="hidden lg:flex items-center space-x-3 text-xs font-mono shrink-0">
+            <img
+              src="./logo-yc.png"
+              alt="Logo YC"
+              className="h-7 w-7 object-contain"
+              onError={(e) => {
+                e.currentTarget.style.display = 'none';
+              }}
+            />
             <span className="text-slate-500">YC Station OS</span>
             <span className="px-2 py-0.5 rounded bg-gold-500/10 text-gold-400 border border-gold-500/20 text-[10px]">
               OBSIDIAN & GOLD
@@ -453,8 +583,12 @@ export default function App() {
           </div>
         )}
 
-        {/* Workspace Display Area Based on Module */}
-        <section className="flex-1 flex overflow-hidden">
+        {/* Workspace Display Area Based on Module.
+            Cuando el módulo es el reproductor y hay pista sonando, esta
+            sección se oculta y el reproductor ocupa su lugar abajo: el
+            componente MediaPlayer es el mismo en ambos casos y NO se
+            desmonta al cambiar de módulo (la música y el video siguen). */}
+        <section className={activeModule === 'media' && playerFile ? 'hidden' : 'flex-1 flex overflow-hidden'}>
           {activeModule === 'inicio' && (
             <HomeScreen
               files={files}
@@ -520,28 +654,20 @@ export default function App() {
             />
           )}
 
-          {activeModule === 'media' && (
-            activeFile ? (
-              <MediaPlayer 
-                file={activeFile} 
-                allMediaFiles={files.filter(f => f.type === 'audio' || f.type === 'video')}
-                onSelectTrack={handleOpenFile}
-              />
-            ) : (
-              <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
-                <Disc className="w-16 h-16 text-slate-700 mb-4 animate-spin-slow" />
-                <h3 className="text-lg font-bold text-white">Reproductor Multimedia YC</h3>
-                <p className="text-xs text-slate-400 font-mono mt-1 max-w-md">
-                  Abra una pista de audio (MP3, WAV, FLAC, OGG) o video (MP4, WebM) desde el explorador.
-                </p>
-                <button
-                  onClick={() => setActiveModule('files')}
-                  className="mt-4 px-4 py-2 text-xs font-bold bg-gold-500 text-obsidian-950 rounded-xl"
-                >
-                  Ir al Explorador
-                </button>
-              </div>
-            )
+          {activeModule === 'media' && !playerFile && (
+            <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
+              <Disc className="w-16 h-16 text-slate-700 mb-4 animate-spin-slow" />
+              <h3 className="text-lg font-bold text-white">Reproductor Multimedia YC</h3>
+              <p className="text-xs text-slate-400 font-mono mt-1 max-w-md">
+                Abra una pista de audio (MP3, WAV, FLAC, OGG) o video (MP4, WebM) desde el explorador.
+              </p>
+              <button
+                onClick={() => setActiveModule('files')}
+                className="mt-4 px-4 py-2 text-xs font-bold bg-gold-500 text-obsidian-950 rounded-xl"
+              >
+                Ir al Explorador
+              </button>
+            </div>
           )}
 
           {activeModule === 'documents' && (
@@ -674,6 +800,22 @@ export default function App() {
             />
           )}
         </section>
+
+        {/* Reproductor persistente: una sola instancia de MediaPlayer, montada
+            a nivel de App. En el módulo Reproductor se ve completo; en los
+            demás módulos se ve como barra compacta y la pista sigue sonando. */}
+        {playerFile && (
+          <div className={activeModule === 'media' ? 'flex-1 flex flex-col overflow-hidden min-h-0' : 'shrink-0'}>
+            <MediaPlayer
+              file={playerFile}
+              allMediaFiles={mediaFiles}
+              onSelectTrack={(f) => handleOpenFile(f, { switchModule: false })}
+              compact={activeModule !== 'media'}
+              onOpenFull={() => handleOpenFile(playerFile)}
+              onClose={handleStopPlayback}
+            />
+          </div>
+        )}
       </main>
 
       {/* 3. Navegación móvil propia (barra inferior) */}
@@ -690,16 +832,16 @@ export default function App() {
         >
           <Sparkles className="w-5 h-5" /> Editor
         </button>
-        <button
-          onClick={() => globalFileInputRef.current?.click()}
-          className="flex flex-col items-center gap-0.5 px-3 py-1 rounded-lg text-[10px] font-bold text-obsidian-950"
+        <label
+          htmlFor="yc-global-file-input"
+          className="flex flex-col items-center gap-0.5 px-3 py-1 rounded-lg text-[10px] font-bold text-obsidian-950 cursor-pointer"
           title="Importar archivo"
         >
           <span className="w-10 h-10 -mt-6 rounded-full bg-gold-500 border-4 border-obsidian-950 flex items-center justify-center shadow-[0_0_20px_rgba(212,175,55,0.4)]">
             <Upload className="w-5 h-5" />
           </span>
           Importar
-        </button>
+        </label>
         <button
           onClick={() => setActiveModule('files')}
           className={`flex flex-col items-center gap-0.5 px-3 py-1 rounded-lg text-[10px] font-semibold ${activeModule === 'files' ? 'text-gold-300' : 'text-slate-400'}`}
@@ -713,6 +855,102 @@ export default function App() {
           <BookOpen className="w-5 h-5" /> Guías
         </button>
       </nav>
+
+      {/* Botones flotantes: Importar y Exportar (con candado). */}
+      <div className="fixed right-4 bottom-20 md:bottom-6 z-40 flex flex-col items-center gap-3">
+        <label
+          htmlFor="yc-global-file-input"
+          title="Importar archivos"
+          className="w-12 h-12 rounded-full bg-gold-500 text-obsidian-950 hover:bg-gold-400 shadow-[0_0_20px_rgba(212,175,55,0.45)] flex items-center justify-center cursor-pointer transition"
+        >
+          <Upload className="w-5 h-5" />
+        </label>
+        <button
+          onClick={handleExportClick}
+          title="Exportar (membresía)"
+          className="relative w-12 h-12 rounded-full bg-obsidian-800 text-gold-300 hover:text-gold-200 border border-gold-500/40 shadow-[0_0_20px_rgba(212,175,55,0.25)] flex items-center justify-center transition"
+        >
+          <Download className="w-5 h-5" />
+          {!isMember && (
+            <span className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-gold-500 text-obsidian-950 flex items-center justify-center border-2 border-obsidian-950">
+              <Lock className="w-3 h-3" />
+            </span>
+          )}
+        </button>
+      </div>
+
+      {/* Pantalla de bloqueo de Exportar (membresía). */}
+      {showExportLock && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+          onClick={() => setShowExportLock(false)}
+        >
+          <div
+            className="w-full max-w-md bg-obsidian-900 border border-gold-500/30 rounded-2xl shadow-2xl p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 bg-gold-500/10 border border-gold-500/30 rounded-xl text-gold-400">
+                  <Lock className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-white">Exportar es de miembros</h3>
+                  <p className="text-xs text-slate-400 font-mono mt-0.5">
+                    Para sacar tu trabajo de la Workstation necesitas la membresía.
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setShowExportLock(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-obsidian-800 transition"
+                title="Cerrar"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 mt-5">
+              {MEMBERSHIP_PLANS.map((plan) => (
+                <div
+                  key={plan.id}
+                  className="p-4 rounded-xl border border-obsidian-700 bg-obsidian-850/60 flex items-center justify-between gap-3"
+                >
+                  <div>
+                    <p className="text-sm font-bold text-white">
+                      {plan.name} · <span className="text-gold-300">{plan.price}</span>
+                    </p>
+                    <p className="text-xs text-slate-400 font-mono mt-0.5">{plan.cadence}</p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">{plan.note}</p>
+                  </div>
+                  {plan.paymentUrl ? (
+                    <a
+                      href={plan.paymentUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="shrink-0 px-3.5 py-2 text-xs font-bold bg-gold-500 text-obsidian-950 hover:bg-gold-400 rounded-xl transition"
+                    >
+                      Pagar
+                    </a>
+                  ) : (
+                    <span className="shrink-0 px-3.5 py-2 text-xs font-bold bg-obsidian-800 text-slate-500 border border-obsidian-700 rounded-xl">
+                      Enlace pendiente
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <p className="text-[11px] text-slate-500 font-mono mt-4">
+              Beneficio exclusivo por PayPal:{' '}
+              {PAYPAL_EXCLUSIVE_BENEFIT ?? 'pendiente de definir.'}
+            </p>
+            <p className="text-[11px] text-slate-500 font-mono mt-1">
+              Los enlaces de pago los publicará Yoshio. Nada se cobra desde aquí.
+            </p>
+          </div>
+        </div>
+      )}
 
     </div>
   );

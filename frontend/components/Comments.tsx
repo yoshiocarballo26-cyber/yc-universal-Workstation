@@ -21,7 +21,12 @@ import { COMMUNITY_RULES, useRulesAccepted, RulesModal } from './CommunityRules'
  *   texto las trae, no se publica y se avisa.
  * - Límite de 500 caracteres y un comentario cada 10 segundos.
  * - "Reportar" oculta el comentario en este dispositivo.
- * - Cada quien puede borrar sus propios comentarios (viven en su dispositivo).
+ * - Cada comentario guarda el id del dispositivo que lo publicó (`ownerId`) y
+ *   el botón "Borrar" solo aparece en los comentarios de ESTE dispositivo
+ *   (`ownerId === deviceId`). Nadie puede borrar comentarios ajenos.
+ *   Los comentarios viejos sin `ownerId` no los puede borrar nadie (así no
+ *   se borra por error algo que no es tuyo).
+ * - El autor puede seguir siendo anónimo o un apodo libre: eso no cambia.
  */
 
 interface CommentItem {
@@ -32,9 +37,38 @@ interface CommentItem {
   about: string;
   createdAt: number;
   reported?: boolean;
+  /** Id estable del dispositivo que publicó el comentario. Solo ese
+   *  dispositivo ve el botón Borrar para este comentario. Los comentarios
+   *  viejos no lo tienen: nadie los puede borrar. */
+  ownerId?: string;
 }
 
 const STORAGE_KEY = 'yc-comments';
+const DEVICE_ID_KEY = 'yc-device-id';
+
+/**
+ * Identidad estable de este dispositivo/navegador.
+ * Se crea una sola vez (crypto.randomUUID()) y se guarda en localStorage;
+ * en las siguientes visitas se reutiliza el mismo id. Así cada comentario
+ * queda marcado con su autor-dispositivo sin pedir cuenta ni datos privados.
+ */
+function getDeviceId(): string {
+  try {
+    const existing = localStorage.getItem(DEVICE_ID_KEY);
+    if (existing) return existing;
+    const id =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `d-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    localStorage.setItem(DEVICE_ID_KEY, id);
+    return id;
+  } catch {
+    // Sin localStorage no se puede guardar nada de todos modos; se usa un id
+    // de sesión para que el botón Borrar al menos funcione en esta visita.
+    return 'd-sesion';
+  }
+}
+
 const BAD_WORDS = ['pendejo', 'puta', 'puto', 'mierda', 'culero', 'chinga', 'verga', 'cabron', 'cabrón', 'idiota', 'estupido', 'estúpido'];
 
 const ABOUT_OPTIONS = ['La app en general', 'Editor de fotos y video', 'Podcast', 'Música online', 'Navegador / Buscar', 'Reproductor', 'Documentos'];
@@ -49,6 +83,7 @@ function loadComments(): CommentItem[] {
 
 export const Comments: React.FC = () => {
   const [comments, setComments] = useState<CommentItem[]>(() => loadComments());
+  const [deviceId] = useState(() => getDeviceId());
   const [author, setAuthor] = useState('');
   const [text, setText] = useState('');
   const [stars, setStars] = useState(5);
@@ -85,6 +120,7 @@ export const Comments: React.FC = () => {
       stars,
       about,
       createdAt: Date.now(),
+      ownerId: deviceId,
     };
     setComments((prev) => [item, ...prev]);
     setText('');
@@ -149,7 +185,7 @@ export const Comments: React.FC = () => {
           {notice && <p className="text-xs font-mono px-3 py-2 rounded-xl bg-gold-500/10 border border-gold-500/30 text-gold-200">{notice}</p>}
           <p className="text-[11px] text-slate-500 flex items-center gap-1.5">
             <ShieldCheck className="w-3.5 h-3.5 text-gold-400" />
-            Moderación básica: sin groserías, sin enlaces de spam. Reportar oculta el comentario en este dispositivo. Los comentarios son locales: no se comparten con otros usuarios todavía.
+            Moderación básica: sin groserías, sin enlaces de spam. Reportar oculta el comentario en este dispositivo. Borrar solo aparece en tus propios comentarios. Los comentarios son locales: no se comparten con otros usuarios todavía.
           </p>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <button onClick={() => setShowRules(true)} className="text-xs text-gold-300 underline">
@@ -194,12 +230,14 @@ export const Comments: React.FC = () => {
                 >
                   <Flag className="w-3.5 h-3.5" /> Reportar
                 </button>
-                <button
-                  onClick={() => setComments((prev) => prev.filter((x) => x.id !== c.id))}
-                  className="text-[11px] text-slate-500 hover:text-rose-400 flex items-center gap-1"
-                >
-                  <Trash2 className="w-3.5 h-3.5" /> Borrar
-                </button>
+                {c.ownerId === deviceId && (
+                  <button
+                    onClick={() => setComments((prev) => prev.filter((x) => x.id !== c.id))}
+                    className="text-[11px] text-slate-500 hover:text-rose-400 flex items-center gap-1"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Borrar
+                  </button>
+                )}
               </div>
             </article>
           ))}

@@ -335,6 +335,17 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({ files, request, onRequ
     v.onerror = () => setStatus('No se pudo cargar ese video. Prueba MP4 o WebM.');
   }, [draw]);
 
+  /** Mueve el video al instante t (segundos) y repinta la vista previa.
+   *  El onSeeked del <video> vuelve a llamar a draw() cuando el cuadro
+   *  queda listo; el draw() inmediato repinta con el cuadro actual si ya
+   *  hay uno. Sin metadatos cargados no hace nada. */
+  const seekVideoTo = (t: number) => {
+    const v = videoRef.current;
+    if (!v || v.readyState < 1 || !videoDuration) return;
+    v.currentTime = Math.max(0, Math.min(t, videoDuration - 0.05));
+    draw();
+  };
+
   const loadFile = useCallback((f: WorkstationFile) => {
     if (!f.content) {
       setStatus('Ese archivo no tiene datos para editar.');
@@ -764,7 +775,15 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({ files, request, onRequ
 
   return (
     <div className="flex-1 flex flex-col lg:flex-row overflow-hidden bg-obsidian-950 text-slate-100">
-      <video ref={videoRef} className="hidden" playsInline muted={false} onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)} />
+      <video
+        ref={videoRef}
+        className="hidden"
+        playsInline
+        muted={false}
+        onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+        onSeeked={() => { setCurrentTime(videoRef.current?.currentTime ?? 0); draw(); }}
+        onCanPlay={() => draw()}
+      />
       <audio ref={audioRef} className="hidden" />
       <audio ref={musicAudioRef} className="hidden" />
 
@@ -965,8 +984,8 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({ files, request, onRequ
           <section className="space-y-2">
             <h3 className="text-xs font-bold text-gold-400 uppercase tracking-wider flex items-center gap-1.5"><Scissors className="w-4 h-4" /> Recortar el video</h3>
             <p className="text-xs text-slate-400 font-mono">Duración: {videoDuration.toFixed(1)} s · Ahora: {currentTime.toFixed(1)} s</p>
-            {slider('Inicio del tramo', Math.round(trimStart), 0, Math.max(0, Math.round(videoDuration) - 1), (v) => setTrimStart(Math.min(v, trimEnd - 1)), ' s')}
-            {slider('Fin del tramo', Math.round(trimEnd), 1, Math.round(videoDuration), (v) => setTrimEnd(Math.max(v, trimStart + 1)), ' s')}
+            {slider('Inicio del tramo', Math.round(trimStart), 0, Math.max(0, Math.round(videoDuration) - 1), (v) => { const nv = Math.min(v, trimEnd - 1); setTrimStart(nv); seekVideoTo(nv); }, ' s')}
+            {slider('Fin del tramo', Math.round(trimEnd), 1, Math.round(videoDuration), (v) => { const nv = Math.max(v, trimStart + 1); setTrimEnd(nv); seekVideoTo(nv); }, ' s')}
             <div className="flex gap-2">
               <button
                 onClick={() => {

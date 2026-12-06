@@ -117,18 +117,6 @@ const GUIDES: Guide[] = [
     tip: 'Los motores no dejan mostrar sus resultados dentro de la app sin una clave de pago, por eso se abren aparte.',
   },
   {
-    id: 'musica',
-    icon: <Disc className="w-5 h-5" />,
-    title: 'Música online: Spotify y Amazon Music',
-    goal: 'Buscar música en Spotify y Amazon Music.',
-    steps: [
-      'Ve a "Música online" (menú Escuchar y ver).',
-      'Spotify: sin conectar, la búsqueda abre open.spotify.com. Conectando tu cuenta (Client ID de Spotify), buscas dentro de la app y escuchas previews de 30 s; la reproducción completa necesita Premium.',
-      'Amazon Music: busca y se abre en Amazon Music. No hay reproducción dentro de la app: Amazon no tiene API pública abierta para eso.',
-    ],
-    tip: 'Tu música local sigue en el Reproductor y en Podcast, sin cuentas.',
-  },
-  {
     id: 'modelos-3d',
     icon: <Box className="w-5 h-5" />,
     title: 'Modelos 3D',
